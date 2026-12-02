@@ -10,8 +10,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Find the project folder
+        shell: bash
+        run: |
+          f=$(find . -maxdepth 3 -name CMakeLists.txt -exec grep -l "separate project is for M5Stick S3" {} + | head -1)
+          if [ -z "$f" ]; then
+            echo "CMakeLists.txt of the project was not found"; find . -maxdepth 3 | head -50; exit 1
+          fi
+          dir=$(dirname "$f")
+          echo "Project folder: $dir"
+          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: Build momentum_m5sticks3.bin
         shell: bash
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           git config --global --add safe.directory '*'
           . "$IDF_PATH/export.sh"
@@ -27,4 +39,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: build_m5stick_s3/momentum_
+          path: ${{ env.PROJECT_DIR }}/build_m5stick_s3/momentum_m5sticks3.bin
