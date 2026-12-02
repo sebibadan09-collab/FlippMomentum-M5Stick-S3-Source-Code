@@ -3,23 +3,106 @@ name: Build firmware
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4.1
     steps:
-      - uses: actions/checkout@v4
+      - name: Download the zip files from the latest Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
 
-      - name: Find the project folder
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+
+          def api(url, accept):
+              req = urllib.request.Request(url, headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": accept,
+                  "User-Agent": "ci",
+              })
+              return opener.open(req)
+
+          release = json.load(api(
+              f"https://api.github.com/repos/{repo}/releases/latest",
+              "application/vnd.github+json"))
+          assets = release["assets"]
+          if not assets:
+              raise SystemExit("The latest Release has no files attached")
+
+          for asset in assets:
+              name = asset["name"]
+              print("Downloading", name, asset["size"], "bytes", flush=True)
+              try:
+                  response = api(asset["url"], "application/octet-stream")
+              except urllib.error.HTTPError as e:
+                  if e.code not in (301, 302, 303, 307, 308):
+                      raise
+                  # Follow the redirect without the Authorization header.
+                  response = urllib.request.urlopen(e.headers["Location"])
+              with response, open(name, "wb") as out:
+                  while True:
+                      chunk = response.read(1 << 20)
+                      if not chunk:
+                          break
+                      out.write(chunk)
+          PY
+          ls -l
+
+      - name: Unpack the source and apply the changes
         shell: bash
         run: |
-          f=$(find . -maxdepth 3 -name CMakeLists.txt -exec grep -l "separate project is for M5Stick S3" {} + | head -1)
-          if [ -z "$f" ]; then
-            echo "CMakeLists.txt of the project was not found"; find . -maxdepth 3 | head -50; exit 1
-          fi
-          dir=$(dirname "$f")
-          echo "Project folder: $dir"
-          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import glob, os, zipfile
+
+          zips = sorted(glob.glob("*.zip"))
+          print("Zip files:", zips)
+          source = [z for z in zips if not os.path.basename(z).lower().startswith("modified")]
+          patches = [z for z in zips if os.path.basename(z).lower().startswith("modified")]
+          if not source:
+              raise SystemExit("The source zip is missing from the Release")
+
+          for z in source:
+              print("Extracting", z, flush=True)
+              zipfile.ZipFile(z).extractall("src")
+
+          project = None
+          for root, dirs, files in os.walk("src"):
+              if "CMakeLists.txt" in files:
+                  with open(os.path.join(root, "CMakeLists.txt"), errors="ignore") as f:
+                      if "separate project is for M5Stick S3" in f.read():
+                          project = os.path.abspath(root)
+                          break
+              if root.count(os.sep) > 3:
+                  dirs[:] = []
+          if not project:
+              raise SystemExit("Project folder not found in the source zip")
+          print("Project folder:", project)
+
+          for z in patches:
+              print("Applying", z, flush=True)
+              zipfile.ZipFile(z).extractall(project)
+
+          for must in ("tools/fam/generate.py", "lib/ibutton/ibutton_worker.c", "components/ibutton/CMakeLists.txt"):
+              print(must, "OK" if os.path.exists(os.path.join(project, must)) else "MISSING")
+
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("PROJECT_DIR=" + project + "\n")
+          PY
 
       - name: Build momentum_m5sticks3.bin
         shell: bash
