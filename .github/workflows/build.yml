@@ -70,15 +70,24 @@ jobs:
           import glob, os, zipfile
 
           zips = sorted(glob.glob("*.zip"))
-          print("Zip files:", zips)
-          source = [z for z in zips if not os.path.basename(z).lower().startswith("modified")]
           patches = [z for z in zips if os.path.basename(z).lower().startswith("modified")]
+          source = []
+          for z in zips:
+              size = os.path.getsize(z)
+              if z in patches:
+                  print(z, size, "bytes: changes to apply on top", flush=True)
+                  continue
+              has_tools = any(n.endswith("tools/fam/generate.py") for n in zipfile.ZipFile(z).namelist())
+              print(z, size, "bytes: complete source =", has_tools, flush=True)
+              if has_tools:
+                  source.append(z)
           if not source:
-              raise SystemExit("The source zip is missing from the Release")
+              raise SystemExit("No zip in the Release is the complete original source "
+                               "(tools/fam/generate.py is missing). Attach the original "
+                               "Momentum-M5Stick-S3-Source-Code.zip to the Release.")
 
-          for z in source:
-              print("Extracting", z, flush=True)
-              zipfile.ZipFile(z).extractall("src")
+          print("Extracting", source[0], flush=True)
+          zipfile.ZipFile(source[0]).extractall("src")
 
           project = None
           for root, dirs, files in os.walk("src"):
