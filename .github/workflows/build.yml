@@ -1,0 +1,30 @@
+name: Build firmware
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build momentum_m5sticks3.bin
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py --no-ccache -B build_m5stick_s3 \
+            -D FLIPPER_BOARD=m5stack_sticks3 \
+            -D IDF_TARGET=esp32s3 \
+            -D SDKCONFIG="$PWD/build_m5stick_s3/sdkconfig" \
+            reconfigure
+          # Only the application image is needed; storage.bin needs sdcard.zip.
+          ninja -C build_m5stick_s3 app
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: build_m5stick_s3/momentum_
